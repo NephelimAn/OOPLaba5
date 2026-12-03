@@ -26,7 +26,7 @@ final class Agent {
         // Из каждой клетки начальная стратегия допускает выход в терминал.
         for (State state : environment.states()) {
             if (!environment.isTerminal(state)) {
-                policy.put(state, state.row() == Environment.ROWS ? Direction.RIGHT : Direction.UP);
+                policy.put(state, state.row() == environment.rows() ? Direction.RIGHT : Direction.UP);
             }
         }
 

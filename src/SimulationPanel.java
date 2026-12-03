@@ -1,20 +1,26 @@
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
+import javax.swing.JComboBox;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
+import javax.swing.JScrollPane;
+import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 import java.awt.*;
 import java.util.List;
 import java.util.Locale;
+import java.util.Random;
+import java.util.stream.IntStream;
 
 final class SimulationPanel extends JPanel {
     private static final Color INK = new Color(22, 42, 62);
     private static final Color BLUE = new Color(38, 88, 174);
     private static final Color BACKGROUND = new Color(244, 247, 252);
 
-    private final Environment environment;
-    private final Agent agent;
-    private final JPanel board = new Board();
+    private Environment environment;
+    private Agent agent;
+    private double scale = 1.0;
+    private final Board board = new Board();
     private final JLabel status = new JLabel();
     private final JButton play = new JButton("Пуск");
     private final JButton step = new JButton("Шаг");
@@ -27,15 +33,51 @@ final class SimulationPanel extends JPanel {
         setBackground(BACKGROUND);
         setBorder(BorderFactory.createEmptyBorder(16, 20, 16, 20));
 
-        JPanel header = new JPanel(new GridLayout(2, 1, 0, 6));
+        JPanel header = new JPanel(new GridLayout(3, 1, 0, 6));
         header.setOpaque(false);
         JLabel title = new JLabel("Стратегия движения агента");
         title.setFont(title.getFont().deriveFont(Font.BOLD, 24f));
         title.setForeground(INK);
         header.add(title);
         header.add(new JLabel("Стрелка — действие стратегии  ·  Число — полезность  ·  Синяя линия — пройденный путь"));
+        Integer[] sizes = IntStream.rangeClosed(Environment.MIN_SIZE, Environment.MAX_SIZE)
+                .boxed().toArray(Integer[]::new);
+        JComboBox<Integer> rows = new JComboBox<>(sizes);
+        JComboBox<Integer> columns = new JComboBox<>(sizes);
+        rows.setSelectedItem(environment.rows());
+        columns.setSelectedItem(environment.columns());
+        JLabel rowsLabel = new JLabel("Строки");
+        rowsLabel.setLabelFor(rows);
+        JLabel columnsLabel = new JLabel("Столбцы");
+        columnsLabel.setLabelFor(columns);
+        JButton apply = new JButton("Применить размер");
+        apply.addActionListener(event -> resizeBoard((int) rows.getSelectedItem(), (int) columns.getSelectedItem()));
+        JPanel dimensions = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        dimensions.setOpaque(false);
+        dimensions.add(rowsLabel);
+        dimensions.add(rows);
+        dimensions.add(columnsLabel);
+        dimensions.add(columns);
+        dimensions.add(apply);
+        JLabel zoomLabel = new JLabel("Масштаб");
+        JComboBox<String> zoom = new JComboBox<>(new String[]{"50%", "75%", "100%", "125%", "150%", "200%"});
+        zoom.setSelectedItem("100%");
+        zoomLabel.setLabelFor(zoom);
+        zoom.addActionListener(event -> {
+            String percent = (String) zoom.getSelectedItem();
+            scale = Integer.parseInt(percent.substring(0, percent.length() - 1)) / 100.0;
+            board.revalidate();
+            board.repaint();
+        });
+        dimensions.add(zoomLabel);
+        dimensions.add(zoom);
+        header.add(dimensions);
         add(header, BorderLayout.NORTH);
-        add(board, BorderLayout.CENTER);
+
+        JScrollPane scroll = new JScrollPane(board);
+        scroll.setBorder(BorderFactory.createEmptyBorder());
+        scroll.setPreferredSize(new Dimension(660, 400));
+        add(scroll, BorderLayout.CENTER);
 
         JPanel actions = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
         actions.setOpaque(false);
@@ -58,12 +100,26 @@ final class SimulationPanel extends JPanel {
             refresh();
         });
         step.addActionListener(event -> advance());
-        reset.addActionListener(event -> {
-            timer.stop();
-            agent.reset();
-            refresh();
-        });
+        reset.addActionListener(event -> resetEpisode());
         refresh();
+    }
+
+    private void resizeBoard(int rows, int columns) {
+        if (rows == environment.rows() && columns == environment.columns()) {
+            return;
+        }
+        environment = new Environment(rows, columns);
+        agent = new Agent(environment, new Random());
+        board.revalidate();
+        resetEpisode();
+    }
+
+    private void resetEpisode() {
+        timer.stop();
+        agent.reset();
+        refresh();
+        // Дождаться обновления размеров области прокрутки после смены поля.
+        SwingUtilities.invokeLater(board::showStart);
     }
 
     private void advance() {
@@ -76,8 +132,8 @@ final class SimulationPanel extends JPanel {
 
     private void refresh() {
         State current = agent.position();
-        String phase = current.equals(Environment.GOAL) ? "Цель достигнута"
-                : current.equals(Environment.LOSS) ? "Терминал −1"
+        String phase = environment.isGoal(current) ? "Цель достигнута"
+                : agent.finished() ? "Терминал −1"
                 : "Следующее действие " + agent.decide(current).arrow;
         status.setText(String.format(Locale.ROOT, "Клетка (%d, %d)   |   Шаг %d   |   Награда %+.2f   |   %s",
                 current.row(), current.column(), agent.path().size() - 1, agent.totalReward(), phase));
@@ -89,8 +145,25 @@ final class SimulationPanel extends JPanel {
 
     private final class Board extends JPanel {
         Board() {
-            setPreferredSize(new Dimension(660, 400));
             setBackground(BACKGROUND);
+        }
+
+        @Override
+        public Dimension getPreferredSize() {
+            Dimension size = unscaledSize();
+            return new Dimension((int) Math.ceil(size.width * scale), (int) Math.ceil(size.height * scale));
+        }
+
+        private Dimension unscaledSize() {
+            return new Dimension(Math.max(660, 28 + 105 * environment.columns()),
+                    Math.max(400, 28 + 105 * environment.rows()));
+        }
+
+        private void showStart() {
+            Dimension size = getPreferredSize();
+            int cellWidth = (int) Math.ceil(size.width / (double) environment.columns());
+            int cellHeight = (int) Math.ceil(size.height / (double) environment.rows());
+            scrollRectToVisible(new Rectangle(0, size.height - cellHeight, cellWidth, cellHeight));
         }
 
         @Override
@@ -98,11 +171,13 @@ final class SimulationPanel extends JPanel {
             super.paintComponent(graphics);
             Graphics2D g = (Graphics2D) graphics.create();
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            int width = (getWidth() - 28) / Environment.COLUMNS;
-            int height = (getHeight() - 28) / Environment.ROWS;
+            g.scale(scale, scale);
+            Dimension size = unscaledSize();
+            int width = (size.width - 28) / environment.columns();
+            int height = (size.height - 28) / environment.rows();
 
-            for (int row = Environment.ROWS; row >= 1; row--) {
-                for (int column = 1; column <= Environment.COLUMNS; column++) {
+            for (int row = environment.rows(); row >= 1; row--) {
+                for (int column = 1; column <= environment.columns(); column++) {
                     drawCell(g, new State(row, column), width, height);
                 }
             }
@@ -127,7 +202,7 @@ final class SimulationPanel extends JPanel {
 
         private void drawCell(Graphics2D g, State state, int width, int height) {
             int x = 24 + (state.column() - 1) * width;
-            int y = 4 + (Environment.ROWS - state.row()) * height;
+            int y = 4 + (environment.rows() - state.row()) * height;
             boolean wall = state.equals(Environment.WALL);
             Color fill = Color.WHITE;
             String label;
@@ -135,7 +210,7 @@ final class SimulationPanel extends JPanel {
                 fill = new Color(217, 225, 235);
                 label = "Стена";
             } else if (environment.isTerminal(state)) {
-                boolean goal = state.equals(Environment.GOAL);
+                boolean goal = environment.isGoal(state);
                 fill = goal ? new Color(206, 239, 220) : new Color(250, 220, 220);
                 label = goal ? "+1" : "−1";
             } else {
@@ -168,7 +243,7 @@ final class SimulationPanel extends JPanel {
         }
 
         private int trackY(State state, int height) {
-            return 4 + (Environment.ROWS - state.row()) * height + height - 24;
+            return 4 + (environment.rows() - state.row()) * height + height - 24;
         }
     }
 }
